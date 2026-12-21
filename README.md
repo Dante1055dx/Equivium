@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/equivium-github-banner.png" alt="Equivium logo" width="640"></p>
+
 # Equivium
 
 Performance mod for Minecraft 1.20.1 on Forge. The game does the same things with less work: no fewer entities, particles, sounds or chunks, and no lower quality.
@@ -54,6 +56,8 @@ It does not load together with Cadence, its former private name.
 ## How it was made
 
 Equivium was written with AI assistants. Anthropic's Claude wrote most of the code, tests and documentation under the maintainer's direction, and OpenAI's Codex reviewed the changes independently. The maintainer decided what to change and what to release, and is responsible for it. How each change was checked varies: most are compared with the original game code by automated tests and by the `"check"` mode inside the game; a few are covered by unit tests only, and those are off by default (see [Settings](#settings)).
+
+The Equivium logo and banner were designed by the maintainer with the help of OpenAI's ChatGPT.
 
 ## License
 
