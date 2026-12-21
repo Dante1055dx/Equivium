@@ -1,0 +1,126 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.spongepowered.mixin' version '0.7.38'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-forge-${minecraft_version}"
+}
+
+// Minecraft 1.20.1 runs on Java 17 or newer.
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+}
+
+mixin {
+    add sourceSets.main, 'equivium.refmap.json'
+    config 'equivium.mixins.json'
+}
+// The refmap is written by Mixin's annotation processor and is not a declared output: a cached compileJava would lose it.
+tasks.named('compileJava') { outputs.cacheIf { false } }
+
+// The event bus that Forge 47.4.18 loads. The development environment of Forge 47.4.4 brings an older one, so tests put this one first.
+configurations {
+    eventBusOfTheGame { transitive = false }
+}
+
+// verifyJar's own sources: a build tool, never part of the mod jar.
+sourceSets {
+    verifyJar {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.compileClasspath
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    eventBusOfTheGame 'net.minecraftforge:eventbus:6.2.33'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+}
+
+// Which commit the jar was built from. "+modified" means there were uncommitted changes; "no_git", that the sources are not a Git clone.
+def git = { String... a ->
+    try {
+        return providers.exec { workingDir = projectDir; commandLine(['git', *a]); ignoreExitValue = true }.standardOutput.asText.get().trim()
+    } catch (Exception ignored) {
+        return ''
+    }
+}
+def commit = file('.git').exists() ? git('rev-parse', '--short=12', 'HEAD') + (git('status', '--porcelain') ? '+modified' : '') : 'no_git'
+
+tasks.named('processResources', ProcessResources).configure {
+    def values = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version: forge_version, forge_version_range: forge_version_range, loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors: mod_authors, mod_description: mod_description, commit: commit, diagnostic_log: diagnostic_log,
+    ]
+    inputs.properties values
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta', 'equivium.version.properties']) {
+        expand values
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    from(['LICENSE', 'COPYING', 'NOTICE.md']) { into 'META-INF/licenses/equivium' }
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : mod_authors,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : mod_id,
+                'Implementation-Version': mod_version,
+                'Implementation-Vendor' : mod_authors,
+                'MixinConfigs'          : 'equivium.mixins.json'
+        ])
+    }
+    // Same sources, same bytes.
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    finalizedBy 'reobfJar'
+}
+
+// Structural check of the final jar's bytecode (after reobfJar): mixin configs and package, plugin, @Shadow, refmap. It does not apply the mixins.
+def verifyJar = tasks.register('verifyJar', JavaExec) {
+    group = 'verification'
+    description = 'Structural check of the final jar: mixin configs and package, plugin, @Shadow, refmap.'
+    dependsOn 'reobfJar'
+    mustRunAfter 'test'
+    def finalJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    def report = layout.buildDirectory.file('reports/verifyJar/report.txt')
+    inputs.file(finalJar)
+    inputs.files(sourceSets.verifyJar.output)
+    outputs.file(report)
+    classpath = sourceSets.verifyJar.runtimeClasspath
+    mainClass = 'io.github.dante1055dx.equivium.verifier.JarVerifier'
+    doFirst {
+        args finalJar.get().asFile.absolutePath, report.get().asFile.absolutePath
+    }
+}
+tasks.named('build') { dependsOn verifyJar }
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:deprecation', '-Xlint:removal', '-Xlint:unchecked']
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    classpath = configurations.eventBusOfTheGame + classpath
+    systemProperty 'equivium.root', layout.buildDirectory.dir('tmp/equivium-tests').get().asFile.absolutePath
+    testLogging {
+        events 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
+    afterSuite { desc, result ->
+        if (desc.parent == null) println "TESTS: ${result.testCount} run, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
+    }
+}
